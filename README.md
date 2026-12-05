@@ -21,11 +21,6 @@ Run (Windows QEMU):
 ```
 Quit QEMU with `Ctrl+A` then `X`.
 
-Auto test (boots QEMU and types some commands):
-```
-.\tests\run-tests.ps1
-```
-
 ## Commands
 
 ```
@@ -67,11 +62,8 @@ src/kernel.c      boot + shell + worker/server
 src/memory.c      stack pool (16 x 8KB) + 8MB heap (first fit)
 src/process.c     process table, states, ipc
 src/scheduler.c   picks next process, aging
-src/isr.S         timer interrupt, swaps ESP (context switch)
+src/isr.S         timer/yield interrupt, swaps ESP (context switch)
 src/interrupts.c  IDT, PIC, timer setup
-tests/            test script
-video/            demo script
-docs/             report pdfs
 ```
 
 ## How it works (short)
