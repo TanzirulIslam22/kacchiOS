@@ -41,6 +41,27 @@ timer_isr:
     iret                        /* resume (or start) that process      */
 
 /* ------------------------------------------------------------------ */
+/* Yield (vector 48, software only: "int $0x30")                       */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Same switch as timer_isr, but it is NOT a timer tick: no EOI is sent
+ * to the PIC and the tick counter does not move.  Used by
+ * scheduler_yield() and scheduler_start().
+ */
+.global yield_isr
+.extern scheduler_yield_switch
+
+yield_isr:
+    pusha
+    mov  %esp, %ecx
+    push %ecx
+    call scheduler_yield_switch
+    mov  %eax, %esp
+    popa
+    iret
+
+/* ------------------------------------------------------------------ */
 /* Every other interrupt vector lands here                             */
 /* ------------------------------------------------------------------ */
 

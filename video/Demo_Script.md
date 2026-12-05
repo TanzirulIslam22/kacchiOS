@@ -64,13 +64,30 @@ server
 ps
 ```
 
-Expected: the server shows state `BLOCKED`.  Then:
+Expected: `created server with pid 3` (pids 1 and 2 are the workers),
+and `ps` shows the server as `BLOCKED`.  Then:
 
 ```
-send 1 hello
+send 3 hello
 ```
 
-Expected: `[server] received: hello` and `ps` shows it `BLOCKED` again.
+Expected:
+
+```
+message sent (pid 3: BLOCKED -> READY)
+[server 3] woke up (READY -> CURRENT), received: hello
+[server] waiting for next message (-> BLOCKED)
+```
+
+`ps` shows it `BLOCKED` again, because the server loops and waits for
+the next message.  To make it exit:
+
+```
+send 3 quit
+```
+
+Expected: `[server] exiting (CURRENT -> TERMINATED)`, and in `ps`
+pid 3 is now a free slot.
 
 ## 4. Termination, cleanup, memory reuse
 

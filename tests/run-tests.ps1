@@ -15,7 +15,8 @@
 # and a kernel built with `make` in src/ (WSL is fine for that).
 param(
     [string]$Elf = "",
-    [string]$Commands = "spawn`nserver`nps`nsend 1 hello`nmem`nmemtest`nkill 1`nmem",
+    # spawn -> worker is pid 1, server -> server is pid 2
+    [string]$Commands = "spawn`nserver`nps`nsend 1 hello`nsend 2 hello`nps`nsend 2 quit`nps`nmem`nmemtest`nkill 1`nmem",
     [int]$BootDelay = 2,
     [int]$SettleSeconds = 3,
     [string]$QemuPath = "C:\Program Files\qemu\qemu-system-i386.exe"

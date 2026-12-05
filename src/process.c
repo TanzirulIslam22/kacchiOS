@@ -93,6 +93,13 @@ int process_create(const char* name, void (*entry)(void),
 
     flags = interrupt_save();
 
+    /* 0. the stack has to fit into one slot of the stack pool */
+    if (stack_size == 0 || stack_size > STACK_SLOT_SIZE) {
+        serial_puts("process_create: bad stack size (max 8192 bytes)\n");
+        interrupt_restore(flags);
+        return -1;
+    }
+
     /* 1. find a free entry in the process table */
     for (i = 0; i < PROCESS_MAX; i++) {
         if (process_table[i].in_use == 0) {
@@ -243,7 +250,7 @@ int process_terminate(int pid) {
         return -1;
     }
     if (pid == 0) {
-        serial_puts("kill: the null process cannot be terminated\n");
+        /* The caller (shell) prints the message. */
         interrupt_restore(flags);
         return -1;
     }
@@ -347,6 +354,12 @@ int ipc_send(int to_pid, const char* msg) {
 
     p = process_get(to_pid);
     if (p == NULL || msg == NULL) {
+        interrupt_restore(flags);
+        return -1;
+    }
+    /* A killed process keeps its table entry until the next tick
+       (stack cleanup).  Nobody will ever read its mailbox again. */
+    if (p->state == PROCESS_TERMINATED) {
         interrupt_restore(flags);
         return -1;
     }

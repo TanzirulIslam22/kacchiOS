@@ -179,9 +179,22 @@ static void server_process(void) {
 
     while (1) {
         if (ipc_receive_wait(msg, sizeof(msg))) {
-            serial_puts("[server] received: ");
+            /* We only get here after ipc_send() moved us BLOCKED -> READY
+               and the scheduler then picked us (READY -> CURRENT). */
+            serial_puts("[server ");
+            print_u32_dec((uint32_t)process_current_pid());
+            serial_puts("] woke up (READY -> CURRENT), received: ");
             serial_puts(msg);
             serial_puts("\n");
+
+            if (strcmp(msg, "quit") == 0 || strcmp(msg, "exit") == 0) {
+                serial_puts("[server] exiting (CURRENT -> TERMINATED)\n");
+                return;     /* trampoline calls process_exit() */
+            }
+
+            /* Serve the next request: back to BLOCKED until the next
+               message arrives.  That is why ps shows BLOCKED again. */
+            serial_puts("[server] waiting for next message (-> BLOCKED)\n");
         }
     }
 }
@@ -195,7 +208,8 @@ static void cmd_help(void) {
     serial_puts("  help            this list\n");
     serial_puts("  ps              show the process table\n");
     serial_puts("  spawn           create a worker process\n");
-    serial_puts("  server          create a server (blocks until messaged)\n");
+    serial_puts("  server          create a server (blocks until messaged,\n");
+    serial_puts("                  'send <pid> quit' makes it exit)\n");
     serial_puts("  kill <pid>      terminate a process\n");
     serial_puts("  quantum <ticks> set the time quantum (100 ticks = 1s)\n");
     serial_puts("  send <pid> <msg> send a message to a process\n");
@@ -266,10 +280,14 @@ static void cmd_kill(const char* args) {
         serial_puts("usage: kill <pid>\n");
         return;
     }
+    if (pid == 0) {
+        serial_puts("kill: pid 0 is the null process (shell), it can't be killed\n");
+        return;
+    }
     if (process_terminate((int)pid) == 0) {
         serial_puts("process terminated\n");
     } else {
-        serial_puts("kill failed (invalid pid?)\n");
+        serial_puts("kill failed (no such process)\n");
     }
 }
 
@@ -292,6 +310,7 @@ static void cmd_send(const char* args) {
     uint32_t pid = 0;
     const char* msg;
     int used;
+    int was_blocked;
 
     /* "<pid> <message>": parse the number, then everything behind the
        first space is the message (spaces allowed inside). */
@@ -307,11 +326,21 @@ static void cmd_send(const char* args) {
         return;
     }
 
-    if (ipc_send((int)pid, msg) == 0) {
-        serial_puts("message sent\n");
-    } else {
+    /* Remember whether the receiver was sleeping, so we can show the
+       BLOCKED -> READY wake-up done inside ipc_send(). */
+    was_blocked = (process_get_state((int)pid) == PROCESS_BLOCKED);
+
+    if (ipc_send((int)pid, msg) != 0) {
         serial_puts("send failed (bad pid or full mailbox)\n");
+        return;
     }
+    serial_puts("message sent");
+    if (was_blocked) {
+        serial_puts(" (pid ");
+        print_u32_dec(pid);
+        serial_puts(": BLOCKED -> READY)");
+    }
+    serial_puts("\n");
 }
 
 static void cmd_inbox(void) {
@@ -353,26 +382,18 @@ static void cmd_mem(void) {
     serial_puts("\n");
 }
 
-/* Memory manager self test: allocation, reuse, double free, invalid
-   free, out of memory, pool exhaustion. */
-static void run_memory_test(void) {
-    uint32_t initial_free;
+/* Stack part of the self test: allocation, reuse, pool exhaustion.
+   Needs at least 2 free slots (every running process holds one). */
+static void run_stack_test(void) {
     void* slot1;
     void* slot2;
     void* slot3;
-    void* a;
-    void* b;
-    void* c;
-    void* d;
-    void* huge;
 
-    serial_puts("--- memory test start ---\n");
-    initial_free = heap_free_bytes();
-    serial_puts("heap free bytes = ");
-    print_u32_dec(initial_free);
-    serial_puts("\nfree stack slots = ");
-    print_u32_dec(stack_free_slots());
-    serial_puts("\n");
+    if (stack_free_slots() < 2) {
+        serial_puts("stack tests skipped: need 2 free stack slots "
+                    "(kill some processes first)\n");
+        return;
+    }
 
     /* 1. stack allocation */
     slot1 = allocate_stack(STACK_SLOT_SIZE);
@@ -383,8 +404,9 @@ static void run_memory_test(void) {
     print_u32_hex((uint32_t)slot2);
     serial_puts("\n");
     if (slot1 == NULL || slot2 == NULL) {
-        serial_puts("stack alloc: FAILED (no free slots?)\n");
-        serial_puts("--- memory test end ---\n");
+        serial_puts("stack alloc: FAILED\n");
+        free_stack(slot1);
+        free_stack(slot2);
         return;
     }
 
@@ -394,38 +416,7 @@ static void run_memory_test(void) {
     serial_puts((slot3 != NULL && slot3 == slot1)
                 ? "stack reuse: OK\n" : "stack reuse: FAILED\n");
 
-    /* 3. heap allocation, free in the middle, double free, reuse */
-    a = allocate_heap(100);
-    b = allocate_heap(200);
-    c = allocate_heap(300);
-    free_heap(b);
-    serial_puts("next line should report a double free:\n");
-    free_heap(b);
-    serial_puts("double free was ignored: OK\n");
-    d = allocate_heap(50);
-    serial_puts(d == b ? "heap reuse: OK\n" : "heap reuse: FAILED\n");
-
-    /* 4. free everything: coalescing must restore the initial state */
-    free_heap(a);
-    free_heap(c);
-    free_heap(d);
-    serial_puts((heap_free_bytes() == initial_free && heap_used_bytes() == 0)
-                ? "coalesce after free: OK\n"
-                : "coalesce after free: FAILED\n");
-
-    /* 5. allocation failure */
-    huge = allocate_heap(HEAP_TOTAL_SIZE + 1);
-    serial_puts(huge == NULL ? "out of memory returns NULL: OK\n"
-                             : "out of memory returns NULL: FAILED\n");
-
-    /* 6. invalid free (pointer in the middle of a valid block) */
-    a = allocate_heap(64);
-    serial_puts("next line should report an invalid pointer:\n");
-    free_heap((void*)((uint8_t*)a + 8));
-    serial_puts("invalid free was ignored: OK\n");
-    free_heap(a);
-
-    /* 7. stack pool exhaustion */
+    /* 3. stack pool exhaustion */
     {
         void* held[STACK_POOL_SLOTS];
         int count = 0;
@@ -447,6 +438,59 @@ static void run_memory_test(void) {
         print_u32_dec(stack_free_slots());
         serial_puts("\n");
     }
+}
+
+/* Memory manager self test: allocation, reuse, double free, invalid
+   free, out of memory, pool exhaustion. */
+static void run_memory_test(void) {
+    uint32_t initial_free;
+    void* a;
+    void* b;
+    void* c;
+    void* d;
+    void* huge;
+
+    serial_puts("--- memory test start ---\n");
+    initial_free = heap_free_bytes();
+    serial_puts("heap free bytes = ");
+    print_u32_dec(initial_free);
+    serial_puts("\nfree stack slots = ");
+    print_u32_dec(stack_free_slots());
+    serial_puts("\n");
+
+    /* 1-3. stacks: allocation, reuse, pool exhaustion */
+    run_stack_test();
+
+    /* 4. heap allocation, free in the middle, double free, reuse */
+    a = allocate_heap(100);
+    b = allocate_heap(200);
+    c = allocate_heap(300);
+    free_heap(b);
+    serial_puts("next line should report a double free:\n");
+    free_heap(b);
+    serial_puts("double free was ignored: OK\n");
+    d = allocate_heap(50);
+    serial_puts(d == b ? "heap reuse: OK\n" : "heap reuse: FAILED\n");
+
+    /* 5. free everything: coalescing must restore the initial state */
+    free_heap(a);
+    free_heap(c);
+    free_heap(d);
+    serial_puts((heap_free_bytes() == initial_free && heap_used_bytes() == 0)
+                ? "coalesce after free: OK\n"
+                : "coalesce after free: FAILED\n");
+
+    /* 6. allocation failure */
+    huge = allocate_heap(HEAP_TOTAL_SIZE + 1);
+    serial_puts(huge == NULL ? "out of memory returns NULL: OK\n"
+                             : "out of memory returns NULL: FAILED\n");
+
+    /* 7. invalid free (pointer in the middle of a valid block) */
+    a = allocate_heap(64);
+    serial_puts("next line should report an invalid pointer:\n");
+    free_heap((void*)((uint8_t*)a + 8));
+    serial_puts("invalid free was ignored: OK\n");
+    free_heap(a);
 
     serial_puts("--- memory test end ---\n");
 }

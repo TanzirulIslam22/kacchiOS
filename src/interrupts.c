@@ -22,9 +22,11 @@
 
 #define IDT_SIZE       256
 #define TIMER_VECTOR   32          /* IRQ0 after remapping the PIC   */
+#define YIELD_VECTOR   48          /* software yield, not a PIC IRQ  */
 
 /* Stubs written in isr.s */
 void timer_isr(void);
+void yield_isr(void);
 void unexpected_isr(void);
 
 /*
@@ -109,6 +111,7 @@ void interrupts_init(void) {
         set_gate(i, unexpected_isr);
     }
     set_gate(TIMER_VECTOR, timer_isr);
+    set_gate(YIELD_VECTOR, yield_isr);
 
     pointer.limit = (uint16_t)(sizeof(idt) - 1);
     pointer.base  = (uint32_t)&idt;

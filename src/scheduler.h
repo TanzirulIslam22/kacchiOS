@@ -41,6 +41,10 @@ void scheduler_yield(void);
  */
 uint32_t scheduler_tick(uint32_t* frame);
 
+/* Same, but called from yield_isr (int $0x30): switches without
+   counting a timer tick. */
+uint32_t scheduler_yield_switch(uint32_t* frame);
+
 /* pid of the process that currently owns the CPU (PROCESS_NONE if the
    kernel itself is running, i.e. before the first switch). */
 int scheduler_current_pid(void);

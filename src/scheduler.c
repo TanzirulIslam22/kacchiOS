@@ -128,22 +128,21 @@ static void cleanup_terminated(int keep_pid) {
 /* ------------------------------------------------------------------ */
 
 /*
- * scheduler_tick - called once per timer tick from timer_isr.
+ * schedule - the switching logic shared by the timer and by yield.
  *
- * frame      address of the saved register frame of the process that
- *            was just interrupted (on THAT process's stack)
- * returns    stack pointer the CPU shall continue with
+ * frame       address of the saved register frame of the process that
+ *             was just interrupted (on THAT process's stack)
+ * from_timer  1 = real timer tick (counts the quantum, ages processes)
+ *             0 = voluntary yield (switch right now if possible)
+ * returns     stack pointer the CPU shall continue with
  *
  * The caller loads it into ESP and executes popa/iret, so returning
  * "frame" means "keep running the same process".
  */
-uint32_t scheduler_tick(uint32_t* frame) {
+static uint32_t schedule(uint32_t* frame, int from_timer) {
     int old;
     int runnable = 0;
     int next;
-
-    timer_acknowledge();
-    ticks_total++;
 
     /* While kmain is still booting we only count ticks. */
     if (started == 0) {
@@ -167,22 +166,28 @@ uint32_t scheduler_tick(uint32_t* frame) {
         if (p != NULL && p->state == PROCESS_CURRENT) {
             runnable = 1;
 
-            quantum_left--;
-            if (quantum_left > 0) {
-                /* Quantum not over yet: same process continues. */
-                age_ready_processes();
-                cleanup_terminated(old);
-                return (uint32_t)frame;
+            if (from_timer) {
+                quantum_left--;
+                if (quantum_left > 0) {
+                    /* Quantum not over yet: same process continues. */
+                    age_ready_processes();
+                    cleanup_terminated(old);
+                    return (uint32_t)frame;
+                }
             }
+            /* A yield from a CURRENT process gives up the rest of
+               its quantum right away. */
         }
     }
 
     /*
      * Scheduling point: either the quantum just expired, or the
-     * current process terminated, or this is the very first switch
-     * out of kmain.
+     * current process yielded / blocked / terminated, or this is the
+     * very first switch out of kmain.
      */
-    age_ready_processes();
+    if (from_timer) {
+        age_ready_processes();
+    }
     cleanup_terminated(old);
 
     next = pick_next_ready();
@@ -218,6 +223,19 @@ uint32_t scheduler_tick(uint32_t* frame) {
     return process_get(next)->saved_esp;
 }
 
+/* Called from timer_isr (vector 32) 100 times per second. */
+uint32_t scheduler_tick(uint32_t* frame) {
+    timer_acknowledge();
+    ticks_total++;
+    return schedule(frame, 1);
+}
+
+/* Called from yield_isr (vector 48).  Not a timer tick: no EOI, no
+   tick counted, no aging. */
+uint32_t scheduler_yield_switch(uint32_t* frame) {
+    return schedule(frame, 0);
+}
+
 /* ------------------------------------------------------------------ */
 /* Starting and yielding                                               */
 /* ------------------------------------------------------------------ */
@@ -225,14 +243,14 @@ uint32_t scheduler_tick(uint32_t* frame) {
 /*
  * scheduler_start - hand the CPU to the first created process.
  *
- * We trigger the exact same interrupt path a real timer tick uses
- * (vector 32) instead of writing a second switching routine.  kmain's
- * stack is simply left behind; the scheduler will never come back
- * here because pid 0 (the null process) is never terminated.
+ * We use the yield interrupt (vector 48) instead of writing a second
+ * switching routine.  kmain's stack is simply left behind; the
+ * scheduler will never come back here because pid 0 (the null
+ * process) is never terminated.
  */
 void scheduler_start(void) {
     started = 1;
-    __asm__ volatile ("int $0x20");
+    __asm__ volatile ("int $0x30");
 
     /* Only reached if there was no process to run. */
     serial_puts("scheduler_start: no process to run\n");
@@ -243,10 +261,10 @@ void scheduler_start(void) {
 
 /*
  * scheduler_yield - voluntarily give the CPU back before the quantum
- * ends.  Same mechanism: software interrupt 32 runs scheduler_tick,
- * which either switches away or (if no other process is READY)
- * returns right here.
+ * ends.  Software interrupt 48 runs scheduler_yield_switch, which
+ * either switches away or (if no other process is READY) returns
+ * right here.
  */
 void scheduler_yield(void) {
-    __asm__ volatile ("int $0x20");
+    __asm__ volatile ("int $0x30");
 }
