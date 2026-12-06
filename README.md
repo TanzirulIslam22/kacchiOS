@@ -80,8 +80,13 @@ src/interrupts.c  IDT, PIC, timer setup
 
 No user mode, no paging, single CPU, serial input only.
 
-## Credits
+## Team (Section A, Dept. of CSE, RUET)
 
-Tanzirul Islam - https://github.com/TanzirulIslam22/kacchiOS
+- Md. Rofaz Hasan Rafiu (2203036)
+- Md Taufiqur Islam Rabbi (2203043)
+- Md. Isteak Ahamed Imon (2203044)
+- Tausif Ul Huda (2203047)
+- Mahdi Hosen Ruan (2203053)
+- Tanzirul Islam (2203054)
 
-Starter by Md Farhan Shakib. MIT license (see `LICENSE`).
+Starter code by Md Farhan Shakib.
