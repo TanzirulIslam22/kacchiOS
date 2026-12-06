@@ -89,4 +89,5 @@ No user mode, no paging, single CPU, serial input only.
 - Mahdi Hosen Ruan (2203053)
 - Tanzirul Islam (2203054)
 
-Starter code by Md Farhan Shakib.
+Starter code by Md Farhan Shakib.  
+Assistant Professor, Dept. of CSE, RUET.
