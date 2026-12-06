@@ -6,12 +6,6 @@ AS = as
 CFLAGS = -m32 -ffreestanding -O2 -Wall -Wextra -nostdinc \
          -fno-builtin -fno-stack-protector -I. \
          -mpreferred-stack-boundary=2 -mno-sse -mno-mmx
-# -mpreferred-stack-boundary=2 : assume only 4-byte stack alignment.
-#   Interrupts can arrive at any instruction, so a process stack pointer
-#   can be any 4-byte value.  With this flag gcc never emits code that
-#   requires 16-byte alignment (movaps etc.).
-# -mno-sse -mno-mmx : never use floating point / SIMD registers, which
-#   the context switch below does not save.
 ASFLAGS = --32
 LDFLAGS = -m elf_i386
 

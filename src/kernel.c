@@ -1,12 +1,3 @@
-/* kernel.c - Boot sequence, null process (shell) and demo processes
- *
- * Boot flow:
- *   boot.S  -> sets up a stack, clears bss, calls kmain()
- *   kmain() -> serial_init, init the three components, create the
- *              null process (pid 0), then scheduler_start()
- *   scheduler_start() switches into the null process and kmain never
- *   returns.  From then on the timer interrupt decides who runs.
- */
 #include "types.h"
 #include "serial.h"
 #include "string.h"
@@ -16,8 +7,6 @@
 #include "interrupts.h"
 
 #define MAX_INPUT 128
-
-/* ---------- tiny number printing helpers (no libc here) ---------- */
 
 static void print_u32_dec(uint32_t value) {
     char buf[12];
@@ -48,8 +37,6 @@ static void print_u32_hex(uint32_t value) {
     serial_puts(buf);
 }
 
-/* Parse a decimal number.  Returns 1 on success, 0 if the text is not
-   a number (empty string, signs, letters, ...). */
 static int parse_uint(const char* text, uint32_t* out) {
     uint32_t value = 0;
     int i = 0;
@@ -67,8 +54,6 @@ static int parse_uint(const char* text, uint32_t* out) {
     return 1;
 }
 
-/* Parse a leading decimal number.  Returns the number of digits that
-   were consumed (0 = there is no number at the start). */
 static int parse_leading_uint(const char* text, uint32_t* out) {
     uint32_t value = 0;
     int i = 0;
@@ -95,7 +80,6 @@ static const char* state_name(int state) {
     }
 }
 
-/* Print a string padded with spaces up to a fixed column width. */
 static void print_padded_str(const char* text, int width) {
     int len = (int)strlen(text);
     serial_puts(text);
@@ -105,7 +89,6 @@ static void print_padded_str(const char* text, int width) {
     }
 }
 
-/* Same for a decimal number. */
 static void print_padded_dec(uint32_t value, int width) {
     char buf[12];
     int i = 0;
@@ -128,17 +111,6 @@ static void print_padded_dec(uint32_t value, int width) {
     }
 }
 
-/* ================================================================== */
-/* Demo worker process (created by the shell command "spawn")          */
-/* ================================================================== */
-
-/*
- * worker_process - a second process to demonstrate preemption and
- * IPC.  It never finishes on its own.  Every 200 timer ticks (2
- * seconds) it prints a heartbeat line: if you can see those lines
- * appearing between shell prompts, the scheduler really is switching
- * between processes.  It also prints whatever the shell sends it.
- */
 static void worker_process(void) {
     char msg[PROCESS_IPC_MSG_MAX];
     uint32_t last_beat = scheduler_ticks();
@@ -162,25 +134,16 @@ static void worker_process(void) {
         {
             volatile uint32_t spin;
             for (spin = 0; spin < 100000; spin++) {
-                /* burn some CPU time */
             }
         }
     }
 }
 
-/*
- * server_process - demonstrates the BLOCKED state.  It sleeps inside
- * ipc_receive_wait() until another process sends it a message; ps
- * shows it as BLOCKED while it waits, and it prints the message as
- * soon as it is woken up.  Blocked processes use no CPU at all.
- */
 static void server_process(void) {
     char msg[PROCESS_IPC_MSG_MAX];
 
     while (1) {
         if (ipc_receive_wait(msg, sizeof(msg))) {
-            /* We only get here after ipc_send() moved us BLOCKED -> READY
-               and the scheduler then picked us (READY -> CURRENT). */
             serial_puts("[server ");
             print_u32_dec((uint32_t)process_current_pid());
             serial_puts("] woke up (READY -> CURRENT), received: ");
@@ -189,19 +152,13 @@ static void server_process(void) {
 
             if (strcmp(msg, "quit") == 0 || strcmp(msg, "exit") == 0) {
                 serial_puts("[server] exiting (CURRENT -> TERMINATED)\n");
-                return;     /* trampoline calls process_exit() */
+                return;
             }
 
-            /* Serve the next request: back to BLOCKED until the next
-               message arrives.  That is why ps shows BLOCKED again. */
             serial_puts("[server] waiting for next message (-> BLOCKED)\n");
         }
     }
 }
-
-/* ================================================================== */
-/* Shell commands                                                      */
-/* ================================================================== */
 
 static void cmd_help(void) {
     serial_puts("commands:\n");
@@ -312,8 +269,6 @@ static void cmd_send(const char* args) {
     int used;
     int was_blocked;
 
-    /* "<pid> <message>": parse the number, then everything behind the
-       first space is the message (spaces allowed inside). */
     used = parse_leading_uint(args, &pid);
     if (used == 0 || args[used] != ' ') {
         serial_puts("usage: send <pid> <message>\n");
@@ -326,8 +281,6 @@ static void cmd_send(const char* args) {
         return;
     }
 
-    /* Remember whether the receiver was sleeping, so we can show the
-       BLOCKED -> READY wake-up done inside ipc_send(). */
     was_blocked = (process_get_state((int)pid) == PROCESS_BLOCKED);
 
     if (ipc_send((int)pid, msg) != 0) {
@@ -365,9 +318,6 @@ static void cmd_busy(const char* args) {
     serial_puts("busy: spinning (workers must still run - aging)...\n");
     start = scheduler_ticks();
     while (scheduler_ticks() - start < ticks) {
-        /* Spin without blocking or yielding.  The shell has the higher
-           priority, so without aging the workers would starve during
-           this loop.  With aging their wait_ticks grow until they win. */
     }
     serial_puts("busy: done\n");
 }
@@ -382,8 +332,6 @@ static void cmd_mem(void) {
     serial_puts("\n");
 }
 
-/* Stack part of the self test: allocation, reuse, pool exhaustion.
-   Needs at least 2 free slots (every running process holds one). */
 static void run_stack_test(void) {
     void* slot1;
     void* slot2;
@@ -395,7 +343,6 @@ static void run_stack_test(void) {
         return;
     }
 
-    /* 1. stack allocation */
     slot1 = allocate_stack(STACK_SLOT_SIZE);
     slot2 = allocate_stack(STACK_SLOT_SIZE);
     serial_puts("stack1 = ");
@@ -410,13 +357,11 @@ static void run_stack_test(void) {
         return;
     }
 
-    /* 2. stack free + reuse of the same slot */
     free_stack(slot1);
     slot3 = allocate_stack(STACK_SLOT_SIZE);
     serial_puts((slot3 != NULL && slot3 == slot1)
                 ? "stack reuse: OK\n" : "stack reuse: FAILED\n");
 
-    /* 3. stack pool exhaustion */
     {
         void* held[STACK_POOL_SLOTS];
         int count = 0;
@@ -440,8 +385,6 @@ static void run_stack_test(void) {
     }
 }
 
-/* Memory manager self test: allocation, reuse, double free, invalid
-   free, out of memory, pool exhaustion. */
 static void run_memory_test(void) {
     uint32_t initial_free;
     void* a;
@@ -458,10 +401,8 @@ static void run_memory_test(void) {
     print_u32_dec(stack_free_slots());
     serial_puts("\n");
 
-    /* 1-3. stacks: allocation, reuse, pool exhaustion */
     run_stack_test();
 
-    /* 4. heap allocation, free in the middle, double free, reuse */
     a = allocate_heap(100);
     b = allocate_heap(200);
     c = allocate_heap(300);
@@ -472,7 +413,6 @@ static void run_memory_test(void) {
     d = allocate_heap(50);
     serial_puts(d == b ? "heap reuse: OK\n" : "heap reuse: FAILED\n");
 
-    /* 5. free everything: coalescing must restore the initial state */
     free_heap(a);
     free_heap(c);
     free_heap(d);
@@ -480,12 +420,10 @@ static void run_memory_test(void) {
                 ? "coalesce after free: OK\n"
                 : "coalesce after free: FAILED\n");
 
-    /* 6. allocation failure */
     huge = allocate_heap(HEAP_TOTAL_SIZE + 1);
     serial_puts(huge == NULL ? "out of memory returns NULL: OK\n"
                              : "out of memory returns NULL: FAILED\n");
 
-    /* 7. invalid free (pointer in the middle of a valid block) */
     a = allocate_heap(64);
     serial_puts("next line should report an invalid pointer:\n");
     free_heap((void*)((uint8_t*)a + 8));
@@ -495,17 +433,6 @@ static void run_memory_test(void) {
     serial_puts("--- memory test end ---\n");
 }
 
-/* ================================================================== */
-/* The null process (interactive shell)                                */
-/* ================================================================== */
-
-/*
- * null_process - process pid 0.  It always exists, it never
- * terminates (the shell refuses "kill 0") and it gives the user the
- * kacchiOS> prompt.  Because it is just another process, the timer
- * can preempt it while it waits for a key - which is exactly how the
- * other processes get a chance to print in between prompt lines.
- */
 static void null_process(void) {
     char input[MAX_INPUT];
     int pos;
@@ -514,7 +441,6 @@ static void null_process(void) {
         serial_puts("kacchiOS> ");
         pos = 0;
 
-        /* Read one line from the serial console. */
         while (1) {
             char c = serial_getc();
 
@@ -535,7 +461,6 @@ static void null_process(void) {
             continue;
         }
 
-        /* Split "command arguments" at the first space. */
         {
             char full[MAX_INPUT];
             char* args;
@@ -583,10 +508,6 @@ static void null_process(void) {
     }
 }
 
-/* ================================================================== */
-/* Boot                                                                */
-/* ================================================================== */
-
 void kmain(void) {
     int pid;
 
@@ -598,9 +519,7 @@ void kmain(void) {
     serial_puts("========================================\n");
     serial_puts("Hello from kacchiOS!\n");
 
-    /* Order matters: the process table and the heap must exist before
-       the first process is created, and the timer must be running
-       before the scheduler starts making decisions. */
+    /* Initialize core subsystems before creating pid 0. */
     process_table_init();
     memory_init();
     scheduler_init();

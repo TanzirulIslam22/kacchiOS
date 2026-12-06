@@ -22,7 +22,6 @@ SECTIONS {
         __bss_end = .;
     }
     
-    /* Future: Students will use memory beyond this point */
     . = ALIGN(4096);
     __kernel_end = .;
 }
